@@ -1,0 +1,117 @@
+- name: Install ROS2 Kilted on Ubuntu 24.04 (Noble)
+  hosts: all
+  become: true
+
+  vars_prompt:
+    - name: username
+      prompt: "Enter the username"
+      private: no
+
+  tasks:
+    - name: Ensure this is Ubuntu 24.04 (Noble)
+      assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_distribution_version == "24.04"
+        fail_msg: "ROS 2 Kilted deb packages are for Ubuntu 24.04 (Noble)."
+      # Kilted deb availability statement: Noble 24.04  [oai_citation:1‡ROS Docs](https://docs.ros.org/en/kilted/Installation/Ubuntu-Install-Debs.html)
+
+    # --- System setup: Set locale (per docs) ---
+    - name: Install locales package
+      apt:
+        name: locales
+        state: present
+        update_cache: yes
+
+    - name: Generate en_US.UTF-8 locale
+      command: locale-gen en_US en_US.UTF-8
+      changed_when: false
+
+    - name: Set system locale to en_US.UTF-8
+      command: update-locale LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
+      changed_when: false
+      # Locale steps shown in docs  [oai_citation:2‡ROS Docs](https://docs.ros.org/en/kilted/Installation/Ubuntu-Install-Debs.html)
+
+    # --- System setup: Enable required repositories (per docs) ---
+    - name: Install software-properties-common
+      apt:
+        name: software-properties-common
+        state: present
+
+    - name: Enable Ubuntu Universe repository
+      command: add-apt-repository -y universe
+      changed_when: false
+      # Universe enablement in docs uses add-apt-repository  [oai_citation:3‡ROS Docs](https://docs.ros.org/en/kilted/Installation/Ubuntu-Install-Debs.html)
+
+    # --- Install ros2-apt-source package (per docs) ---
+    - name: Install curl
+      apt:
+        name: curl
+        state: present
+        update_cache: yes
+
+    - name: Get latest ros-apt-source release version
+      shell: |
+        curl -s https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest \
+        | grep -F "tag_name" | awk -F\" '{print $4}'
+      register: ros_apt_source_version
+      changed_when: false
+
+    - name: Determine Ubuntu codename (UBUNTU_CODENAME or VERSION_CODENAME)
+      shell: |
+        . /etc/os-release
+        echo "${UBUNTU_CODENAME:-${VERSION_CODENAME}}"
+      register: ubuntu_codename
+      changed_when: false
+
+    - name: Download ros2-apt-source .deb
+      get_url:
+        url: "https://github.com/ros-infrastructure/ros-apt-source/releases/download/{{ ros_apt_source_version.stdout }}/ros2-apt-source_{{ ros_apt_source_version.stdout }}.{{ ubuntu_codename.stdout }}_all.deb"
+        dest: /tmp/ros2-apt-source.deb
+        mode: "0644"
+      # Matches the doc’s curl URL pattern  [oai_citation:4‡ROS Docs](https://docs.ros.org/en/kilted/Installation/Ubuntu-Install-Debs.html)
+
+    - name: Install ros2-apt-source .deb (dpkg -i)
+      command: dpkg -i /tmp/ros2-apt-source.deb
+      changed_when: false
+      # Docs use dpkg -i  [oai_citation:5‡ROS Docs](https://docs.ros.org/en/kilted/Installation/Ubuntu-Install-Debs.html)
+
+    # --- Install ROS 2 (per docs) ---
+    - name: Update apt cache after adding ROS repo
+      apt:
+        update_cache: yes
+
+    - name: Upgrade system packages (recommended by docs)
+      apt:
+        upgrade: yes
+
+    - name: Install ROS 2 Kilted Desktop
+      apt:
+        name: ros-kilted-desktop
+        state: present
+      # Install command in docs  [oai_citation:6‡ROS Docs](https://docs.ros.org/en/kilted/Installation/Ubuntu-Install-Debs.html)
+
+    # --- Setup environment (per docs) ---
+    - name: Check if .bashrc exists for the user
+      stat:
+        path: "/home/{{ username }}/.bashrc"
+      register: bashrc_stat
+
+    - name: Ensure .bashrc exists for the user
+      file:
+        path: "/home/{{ username }}/.bashrc"
+        state: touch
+        owner: "{{ username }}"
+        mode: "0644"
+      when: not bashrc_stat.stat.exists
+
+    - name: Append ROS 2 Kilted environment to bashrc
+      lineinfile:
+        path: "/home/{{ username }}/.bashrc"
+        insertafter: EOF
+        line: |
+          
+          # ROS 2 Kilted
+          source /opt/ros/kilted/setup.bash
+        state: present
+      # Docs source /opt/ros/kilted/setup.bash  [oai_citation:7‡ROS Docs](https://docs.ros.org/en/kilted/Installation/Ubuntu-Install-Debs.html)
